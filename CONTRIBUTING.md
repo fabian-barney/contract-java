@@ -70,6 +70,10 @@ Run quality gates in isolation:
 ./mvnw -B -ntp -P!quality-gates-all,quality-gate-cognitive verify
 ```
 
+`.mvn/maven.config` raises Maven Resolver's retry count for HTTP 429 and 503
+responses from Maven Central. Every Maven run started in this repository reads
+it, through the wrapper or a local `mvn`.
+
 Apply the repository formatter before committing Java changes:
 
 ```sh

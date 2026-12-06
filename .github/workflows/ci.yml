@@ -186,6 +186,7 @@ jobs:
           problem-matcher: true
           distribution: temurin
           java-version: "25"
+          cache: maven
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -288,16 +289,11 @@ jobs:
           java-version: ${{ matrix.java-version }}
           cache: maven
       - name: Install checksum-verified Maven 3.9.16
-        env:
-          MAVEN_SHA512: 831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
-        run: |
-          curl --fail --silent --show-error --location \
-            https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.tar.gz \
-            --output "$RUNNER_TEMP/maven.tar.gz"
-          echo "$MAVEN_SHA512  $RUNNER_TEMP/maven.tar.gz" | sha512sum --check
-          tar -xzf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP"
+        uses: ./.github/actions/setup-maven
+        with:
+          version: "3.9.16"
       - name: Verify with the minimum Maven version
-        run: '"$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -ntp spotless:check verify'
+        run: mvn -B -ntp spotless:check verify
 
   quality-crap-contract-core:
     name: verify / quality-crap-contract-core
@@ -359,6 +355,7 @@ jobs:
           problem-matcher: true
           distribution: temurin
           java-version: "25"
+          cache: maven
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -401,6 +398,7 @@ jobs:
           problem-matcher: true
           distribution: temurin
           java-version: "25"
+          cache: maven
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -443,6 +441,7 @@ jobs:
           problem-matcher: true
           distribution: temurin
           java-version: "25"
+          cache: maven
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw

@@ -117,6 +117,7 @@
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
           <systemPropertyVariables>
+            <build.local.repository>${settings.localRepository}</build.local.repository>
             <contract.version>${project.version}</contract.version>
             <maven.home>${maven.home}</maven.home>
             <maven.dependency.plugin.version>${maven.dependency.plugin.version}</maven.dependency.plugin.version>
