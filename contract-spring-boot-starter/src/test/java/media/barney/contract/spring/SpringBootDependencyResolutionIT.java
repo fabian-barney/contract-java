@@ -148,7 +148,8 @@ class SpringBootDependencyResolutionIT {
                 () -> String.format(
                         "The media.barney artifacts in the dependency:resolve listing for Spring Boot %s differ from "
                                 + "INSTALLED_PROJECT_ARTIFACTS. A project artifact this test does not install resolves "
-                                + "from the build's local repository, which consumers do not have, so add it there:%n%s",
+                                + "from the build's local repository, which consumers do not have. Add it to "
+                                + "INSTALLED_PROJECT_ARTIFACTS:%n%s",
                         bootVersion, result.output()));
     }
 
