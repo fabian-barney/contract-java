@@ -288,6 +288,12 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
           cache: maven
+          # A cache key of its own: Maven 3.10 records downloads under a key of repository ID plus
+          # URL hash, which Maven 3.9 does not accept. With the cache the Maven Wrapper jobs fill,
+          # Maven 3.9.16 would verify every cached artifact against Maven Central again.
+          cache-dependency-path: |
+            **/pom.xml
+            .github/actions/setup-maven/action.yml
       - name: Install checksum-verified Maven 3.9.16
         uses: ./.github/actions/setup-maven
         with:
