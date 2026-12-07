@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipFile;
@@ -22,6 +24,11 @@ class SpringBootDependencyResolutionIT {
     private static final Duration PROCESS_TIMEOUT = Duration.ofMinutes(10);
     private static final String SPRING_BOOT_SMOKE_LINE_PROPERTY = "spring.boot.smoke.line";
     private static final String DEFAULT_SPRING_BOOT_LINE = "4.2";
+    private static final List<String> INSTALLED_PROJECT_ARTIFACTS =
+            List.of("contract-core", "contract-spring-boot-starter");
+    // A media.barney dependency in the dependency:resolve listing.
+    private static final Pattern RESOLVED_PROJECT_ARTIFACT =
+            Pattern.compile("^\\[INFO]\\s+media\\.barney:([^:\\s]+):", Pattern.MULTILINE);
 
     @Test
     void resolvesStarterWithSupportedSpringBootLines(@TempDir Path tempDirectory) throws Exception {
@@ -34,8 +41,9 @@ class SpringBootDependencyResolutionIT {
         String contractVersion = requiredProperty("contract.version");
 
         installParentPom(localRepository, reactorRoot, contractVersion);
-        installProjectArtifact(localRepository, reactorRoot, contractVersion, "contract-core");
-        installProjectArtifact(localRepository, reactorRoot, contractVersion, "contract-spring-boot-starter");
+        for (String artifactId : INSTALLED_PROJECT_ARTIFACTS) {
+            installProjectArtifact(localRepository, reactorRoot, contractVersion, artifactId);
+        }
         assertAutoConfigurationImports(reactorRoot
                 .resolve("contract-spring-boot-starter")
                 .resolve("target")
@@ -129,6 +137,19 @@ class SpringBootDependencyResolutionIT {
                 result.output().contains("org.springframework.boot:spring-boot-autoconfigure:jar:" + bootVersion),
                 () -> String.format(
                         "Spring Boot auto-configuration was not aligned to %s:%n%s", bootVersion, result.output()));
+        Set<String> resolvedProjectArtifacts = RESOLVED_PROJECT_ARTIFACT
+                .matcher(result.output())
+                .results()
+                .map(match -> match.group(1))
+                .collect(Collectors.toSet());
+        assertEquals(
+                Set.copyOf(INSTALLED_PROJECT_ARTIFACTS),
+                resolvedProjectArtifacts,
+                () -> String.format(
+                        "The starter needs a project artifact this test does not install. It resolved from the build's "
+                                + "local repository instead, which consumers do not have. Add it to "
+                                + "INSTALLED_PROJECT_ARTIFACTS:%n%s",
+                        result.output()));
     }
 
     private static void assertAutoConfigurationImports(Path jar) throws IOException {
