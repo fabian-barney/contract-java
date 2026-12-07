@@ -26,9 +26,9 @@ class SpringBootDependencyResolutionIT {
     private static final String DEFAULT_SPRING_BOOT_LINE = "4.2";
     private static final List<String> INSTALLED_PROJECT_ARTIFACTS =
             List.of("contract-core", "contract-spring-boot-starter");
-    // A media.barney dependency in the dependency:resolve listing.
+    // A media.barney dependency in the dependency:resolve listing, after any log-level prefix (coloured or not).
     private static final Pattern RESOLVED_PROJECT_ARTIFACT =
-            Pattern.compile("^\\[INFO]\\s+media\\.barney:([^:\\s]+):", Pattern.MULTILINE);
+            Pattern.compile("^\\S*\\s+media\\.barney:([^:\\s]+):", Pattern.MULTILINE);
 
     @Test
     void resolvesStarterWithSupportedSpringBootLines(@TempDir Path tempDirectory) throws Exception {
@@ -146,10 +146,10 @@ class SpringBootDependencyResolutionIT {
                 Set.copyOf(INSTALLED_PROJECT_ARTIFACTS),
                 resolvedProjectArtifacts,
                 () -> String.format(
-                        "The starter needs a project artifact this test does not install. It resolved from the build's "
-                                + "local repository instead, which consumers do not have. Add it to "
-                                + "INSTALLED_PROJECT_ARTIFACTS:%n%s",
-                        result.output()));
+                        "The media.barney artifacts in the dependency:resolve listing for Spring Boot %s differ from "
+                                + "INSTALLED_PROJECT_ARTIFACTS. A project artifact this test does not install resolves "
+                                + "from the build's local repository, which consumers do not have, so add it there:%n%s",
+                        bootVersion, result.output()));
     }
 
     private static void assertAutoConfigurationImports(Path jar) throws IOException {
