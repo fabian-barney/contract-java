@@ -33,7 +33,10 @@ updates:
           - media.barney:crap-java-maven-plugin
           - media.barney:cognitive-java-maven-plugin
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers only .github/workflows; the local composite actions need their own entry.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
       day: monday

@@ -10,15 +10,25 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SpringBootDependencyResolutionIT {
 
-    private static final Duration PROCESS_TIMEOUT = Duration.ofMinutes(4);
+    // Room for the Resolver retries from .mvn/maven.config: one HTTP 429-throttled request may take about 3 minutes.
+    private static final Duration PROCESS_TIMEOUT = Duration.ofMinutes(10);
     private static final String SPRING_BOOT_SMOKE_LINE_PROPERTY = "spring.boot.smoke.line";
     private static final String DEFAULT_SPRING_BOOT_LINE = "4.2";
+    private static final List<String> INSTALLED_PROJECT_ARTIFACTS =
+            List.of("contract-core", "contract-spring-boot-starter");
+    // A media.barney dependency in the dependency:resolve listing, after any log-level prefix (coloured or not).
+    private static final Pattern RESOLVED_PROJECT_ARTIFACT =
+            Pattern.compile("^\\S*\\s+media\\.barney:([^:\\s]+):", Pattern.MULTILINE);
 
     @Test
     void resolvesStarterWithSupportedSpringBootLines(@TempDir Path tempDirectory) throws Exception {
@@ -31,8 +41,9 @@ class SpringBootDependencyResolutionIT {
         String contractVersion = requiredProperty("contract.version");
 
         installParentPom(localRepository, reactorRoot, contractVersion);
-        installProjectArtifact(localRepository, reactorRoot, contractVersion, "contract-core");
-        installProjectArtifact(localRepository, reactorRoot, contractVersion, "contract-spring-boot-starter");
+        for (String artifactId : INSTALLED_PROJECT_ARTIFACTS) {
+            installProjectArtifact(localRepository, reactorRoot, contractVersion, artifactId);
+        }
         assertAutoConfigurationImports(reactorRoot
                 .resolve("contract-spring-boot-starter")
                 .resolve("target")
@@ -72,13 +83,7 @@ class SpringBootDependencyResolutionIT {
         assertTrue(Files.isRegularFile(jar), () -> String.format("Missing packaged artifact: %s", jar));
         assertTrue(Files.isRegularFile(pom), () -> String.format("Missing module POM: %s", pom));
 
-        runMaven(
-                reactorRoot,
-                "-Dmaven.repo.local=" + localRepository,
-                installGoal(),
-                "-Dfile=" + jar,
-                "-DpomFile=" + pom,
-                "-Dpackaging=jar");
+        runMaven(reactorRoot, localRepository, installGoal(), "-Dfile=" + jar, "-DpomFile=" + pom, "-Dpackaging=jar");
     }
 
     private static void installParentPom(Path localRepository, Path reactorRoot, String contractVersion)
@@ -89,7 +94,7 @@ class SpringBootDependencyResolutionIT {
 
         runMaven(
                 reactorRoot,
-                "-Dmaven.repo.local=" + localRepository,
+                localRepository,
                 installGoal(),
                 "-Dfile=" + parentPom,
                 "-DpomFile=" + parentPom,
@@ -110,9 +115,14 @@ class SpringBootDependencyResolutionIT {
             throws Exception {
         Path projectDirectory = Files.createTempDirectory(localRepository.getParent(), "boot-" + bootLine + "-");
         Files.writeString(projectDirectory.resolve("pom.xml"), smokePom(bootVersion), StandardCharsets.UTF_8);
+        // Maven looks for .mvn/maven.config from the POM's directory upwards. The temporary smoke project has none,
+        // so it gets a copy of the repository's resolver retry settings.
+        Path mavenConfig = Path.of(".mvn", "maven.config");
+        Files.createDirectories(projectDirectory.resolve(".mvn"));
+        Files.copy(
+                Path.of(requiredProperty("reactor.root")).resolve(mavenConfig), projectDirectory.resolve(mavenConfig));
 
-        ProcessResult result =
-                runMaven(projectDirectory, "-Dmaven.repo.local=" + localRepository, dependencyResolveGoal());
+        ProcessResult result = runMaven(projectDirectory, localRepository, dependencyResolveGoal());
 
         assertTrue(
                 result.output().contains("media.barney:contract-spring-boot-starter:jar:" + contractVersion()),
@@ -127,6 +137,20 @@ class SpringBootDependencyResolutionIT {
                 result.output().contains("org.springframework.boot:spring-boot-autoconfigure:jar:" + bootVersion),
                 () -> String.format(
                         "Spring Boot auto-configuration was not aligned to %s:%n%s", bootVersion, result.output()));
+        Set<String> resolvedProjectArtifacts = RESOLVED_PROJECT_ARTIFACT
+                .matcher(result.output())
+                .results()
+                .map(match -> match.group(1))
+                .collect(Collectors.toSet());
+        assertEquals(
+                Set.copyOf(INSTALLED_PROJECT_ARTIFACTS),
+                resolvedProjectArtifacts,
+                () -> String.format(
+                        "The media.barney artifacts in the dependency:resolve listing for Spring Boot %s differ from "
+                                + "INSTALLED_PROJECT_ARTIFACTS. A project artifact this test does not install resolves "
+                                + "from the build's local repository, which consumers do not have. Add it to "
+                                + "INSTALLED_PROJECT_ARTIFACTS:%n%s",
+                        bootVersion, result.output()));
     }
 
     private static void assertAutoConfigurationImports(Path jar) throws IOException {
@@ -173,16 +197,21 @@ class SpringBootDependencyResolutionIT {
                 """.formatted(bootVersion, contractVersion());
     }
 
-    private static ProcessResult runMaven(Path workingDirectory, String... arguments) throws Exception {
-        List<String> command = mavenCommand();
-        command.add("-B");
-        command.add("-ntp");
-        command.add("-f");
-        command.add(workingDirectory.resolve("pom.xml").toString());
-        command.addAll(List.of(arguments));
+    private static ProcessResult runMaven(Path workingDirectory, Path localRepository, String... arguments)
+            throws Exception {
+        List<String> mavenArguments = new java.util.ArrayList<>(List.of(
+                "-B",
+                "-ntp",
+                "-f",
+                workingDirectory.resolve("pom.xml").toString(),
+                "-Dmaven.repo.local=" + localRepository,
+                // The build's local repository is a read-only tail: artifacts the build already has are not
+                // downloaded again, and this test's installs stay in its own local repository, which Maven reads first.
+                "-Dmaven.repo.local.tail=" + requiredProperty("build.local.repository")));
+        mavenArguments.addAll(List.of(arguments));
         Path outputFile = Files.createTempFile("contract-spring-boot-smoke-", ".log");
 
-        Process process = new ProcessBuilder(command)
+        Process process = new ProcessBuilder(mavenCommand(mavenArguments))
                 .directory(Path.of(requiredProperty("reactor.root")).toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(outputFile.toFile())
@@ -200,16 +229,24 @@ class SpringBootDependencyResolutionIT {
         return new ProcessResult(output);
     }
 
-    private static List<String> mavenCommand() {
+    private static List<String> mavenCommand(List<String> mavenArguments) {
         Path mavenBin = Path.of(requiredProperty("maven.home")).resolve("bin");
         boolean windows =
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         if (windows) {
-            return new java.util.ArrayList<>(
-                    List.of("cmd.exe", "/d", "/c", mavenBin.resolve("mvn.cmd").toString()));
+            // With /s, cmd.exe strips only the outer pair of quotes, so every argument keeps its own quotes and may
+            // contain spaces. Without /s, two quoted arguments make cmd.exe strip the quotes around mvn.cmd.
+            String commandLine = Stream.concat(
+                            Stream.of(mavenBin.resolve("mvn.cmd").toString()), mavenArguments.stream())
+                    .map(argument -> '"' + argument + '"')
+                    .collect(Collectors.joining(" ", "\"", "\""));
+            return List.of("cmd.exe", "/d", "/s", "/c", commandLine);
         }
 
-        return new java.util.ArrayList<>(List.of(mavenBin.resolve("mvn").toString()));
+        List<String> command = new java.util.ArrayList<>();
+        command.add(mavenBin.resolve("mvn").toString());
+        command.addAll(mavenArguments);
+        return command;
     }
 
     private static String installGoal() {

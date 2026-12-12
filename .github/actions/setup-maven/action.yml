@@ -1,0 +1,95 @@
+name: Set up verified Maven
+description: Install a checksum-verified supported Maven distribution
+inputs:
+  version:
+    description: Maven version to install
+    required: false
+    default: "3.9.16"
+runs:
+  using: composite
+  steps:
+    - name: Resolve Maven distribution
+      id: distribution
+      shell: bash
+      env:
+        MAVEN_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "$MAVEN_VERSION" in
+          3.9.16) expected_sha512="831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6" ;;
+          *) echo "Unsupported Maven version: $MAVEN_VERSION" >&2; exit 1 ;;
+        esac
+        {
+          echo "sha512=${expected_sha512}"
+          echo "archive=${RUNNER_TEMP}/contract-java-maven-archive/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+        } >> "$GITHUB_OUTPUT"
+
+    # Restored archives are untrusted until the Install Maven step verifies their SHA-512.
+    - name: Restore cached Maven archive
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.distribution.outputs.archive }}
+        key: setup-maven-${{ inputs.version }}-${{ steps.distribution.outputs.sha512 }}
+
+    # Resolver retries for HTTP 429/503 come from the repository's .mvn/maven.config,
+    # which every Maven launcher started in this repository reads.
+    - name: Install Maven
+      id: install
+      shell: bash
+      env:
+        MAVEN_VERSION: ${{ inputs.version }}
+        MAVEN_ARCHIVE: ${{ steps.distribution.outputs.archive }}
+        EXPECTED_SHA512: ${{ steps.distribution.outputs.sha512 }}
+      run: |
+        set -euo pipefail
+        archive_matches() {
+          echo "${EXPECTED_SHA512}  ${MAVEN_ARCHIVE}" | sha512sum --check --status
+        }
+        downloaded=false
+        if [[ -f "$MAVEN_ARCHIVE" && ! -L "$MAVEN_ARCHIVE" ]] && archive_matches; then
+          echo "Using cached Maven ${MAVEN_VERSION} archive (SHA-512 verified)."
+        else
+          # Anything else restored at the archive path (wrong bytes, directory, symlink) is invalid.
+          if [[ -e "$MAVEN_ARCHIVE" || -L "$MAVEN_ARCHIVE" ]]; then
+            echo "::warning::Cached Maven ${MAVEN_VERSION} archive failed SHA-512 verification; downloading it again."
+            rm -rf -- "$MAVEN_ARCHIVE"
+          fi
+          mkdir -p "$(dirname "$MAVEN_ARCHIVE")"
+          distribution_urls=(
+            "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+            "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+            "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+          )
+          for distribution_url in "${distribution_urls[@]}"; do
+            # Maven Central answers bursts of parallel CI downloads with HTTP 429. Without
+            # --retry-delay, curl backs off exponentially (1+2+...+32 s per source) and
+            # honours Retry-After within --retry-max-time. Every source must match the SHA-512.
+            if curl --fail --location --silent --show-error \
+                --retry 6 --retry-all-errors --retry-max-time 120 \
+                --output "$MAVEN_ARCHIVE" "$distribution_url" \
+              && archive_matches; then
+              downloaded=true
+              break
+            fi
+            echo "::warning::No SHA-512-verified Maven ${MAVEN_VERSION} archive from ${distribution_url}."
+            rm -f -- "$MAVEN_ARCHIVE"
+          done
+          if [[ "$downloaded" != true ]]; then
+            echo "::error::No source provided a Maven ${MAVEN_VERSION} archive matching the pinned SHA-512." >&2
+            exit 1
+          fi
+        fi
+        echo "downloaded=${downloaded}" >> "$GITHUB_OUTPUT"
+        installation_root="$(mktemp -d "${RUNNER_TEMP}/contract-java-maven.XXXXXX")"
+        tar -xzf "$MAVEN_ARCHIVE" -C "$installation_root"
+        echo "${installation_root}/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+        "${installation_root}/apache-maven-${MAVEN_VERSION}/bin/mvn" --version
+
+    # Save right after verification so later runs reuse the archive.
+    - name: Cache verified Maven archive
+      if: steps.install.outputs.downloaded == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.distribution.outputs.archive }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
