@@ -23,7 +23,7 @@
   </scm>
 
   <properties>
-    <spring.boot.version>${spring.boot.42.version}</spring.boot.version>
+    <spring.boot.version>4.2.1</spring.boot.version>
   </properties>
 
   <dependencyManagement>
