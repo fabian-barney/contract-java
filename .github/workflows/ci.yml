@@ -20,17 +20,19 @@ concurrency:
 
 env:
   # Files that key the Maven dependency cache shared by every job on the Maven Wrapper version:
-  # the POMs, the wrapper properties that pin that version, and this workflow, which defines what
-  # the build job resolves and primes. A Maven upgrade or a priming change then starts a fresh cache
-  # instead of restoring one that lacks what the new setup needs (#282). On Linux only the build job
-  # saves this cache; on Windows, where it cannot, only the Boot 4.2 verify leg does. Every other job
-  # restores it read-only, so a partial repository is never saved. minimum-maven keeps a cache of
-  # its own, keyed on the setup-maven action instead of the wrapper properties. If this file moves,
-  # update the path here, in minimum-maven and in release.yml, because hashFiles silently skips a
-  # path that matches nothing.
+  # the POMs, the wrapper properties that pin that version, Maven core extensions (from setup-java's
+  # default pattern; none exist yet, and a pattern that matches nothing leaves the key unchanged),
+  # and this workflow, which defines what the build job resolves and primes. A Maven upgrade, a new
+  # extension or a priming change then starts a fresh cache instead of restoring one that lacks what
+  # the new setup needs (#282). On Linux only the build job saves this cache; on Windows, where it
+  # cannot, only the Boot 4.2 verify leg does. Every other job restores it read-only, so a partial
+  # repository is never saved. minimum-maven keeps a cache of its own, keyed on the setup-maven
+  # action instead of the wrapper properties. If this file moves, update the path here, in
+  # minimum-maven and in release.yml, because hashFiles silently skips a path that matches nothing.
   MAVEN_CACHE_DEPENDENCY_PATH: |
     **/pom.xml
     **/.mvn/wrapper/maven-wrapper.properties
+    **/.mvn/extensions.xml
     .github/workflows/ci.yml
 
 jobs:
@@ -92,6 +94,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           problem-matcher: true
@@ -114,8 +117,10 @@ jobs:
       # also resolves what they use beyond this build: the crap-java and cognitive-java gates, the
       # release and static-analysis profiles, the Spring Boot 4.0 and 4.1 lines, which the Boot smoke
       # test also reads as its tail repository, and the JUnit Platform test providers. Naming
-      # quality-gates-all keeps it active next to the other profiles.
+      # quality-gates-all keeps it active next to the other profiles. On a key hit it is skipped: this
+      # workflow is part of the key, so the restored entry already holds everything it resolves.
       - name: Prime Maven cache
+        if: steps.setup-java.outputs.cache-hit != 'true'
         run: |
           evaluate() {
             ./mvnw -B -ntp -N -P!quality-gates-all org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate \
@@ -379,6 +384,7 @@ jobs:
           cache-dependency-path: |
             **/pom.xml
             .github/actions/setup-maven/action.yml
+            **/.mvn/extensions.xml
             .github/workflows/ci.yml
       - name: Install checksum-verified Maven 3.9.16
         uses: ./.github/actions/setup-maven

@@ -55,6 +55,7 @@ jobs:
           cache-dependency-path: |
             **/pom.xml
             **/.mvn/wrapper/maven-wrapper.properties
+            **/.mvn/extensions.xml
             .github/workflows/ci.yml
           cache-read-only: true
       - run: python -m unittest discover -s .github/scripts -p 'test_release_*.py' -v
@@ -96,6 +97,7 @@ jobs:
           cache-dependency-path: |
             **/pom.xml
             **/.mvn/wrapper/maven-wrapper.properties
+            **/.mvn/extensions.xml
             .github/workflows/ci.yml
           cache-read-only: true
       - name: Import public key and recheck candidate
