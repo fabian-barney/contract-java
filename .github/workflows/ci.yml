@@ -18,6 +18,23 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+env:
+  # Files that key the Maven dependency cache shared by every job on the Maven Wrapper version:
+  # the POMs, the wrapper properties that pin that version, Maven core extensions (from setup-java's
+  # default pattern; none exist yet, and a pattern that matches nothing leaves the key unchanged),
+  # and this workflow, which defines what the build job resolves and primes. A Maven upgrade, a new
+  # extension or a priming change then starts a fresh cache instead of restoring one that lacks what
+  # the new setup needs (#282). On Linux only the build job saves this cache; on Windows, where it
+  # cannot, only the Boot 4.2 verify leg does. Every other job restores it read-only, so a partial
+  # repository is never saved. minimum-maven keeps a cache of its own, keyed on the setup-maven
+  # action instead of the wrapper properties. If this file moves, update the path here, in
+  # minimum-maven and in release.yml, because hashFiles silently skips a path that matches nothing.
+  MAVEN_CACHE_DEPENDENCY_PATH: |
+    **/pom.xml
+    **/.mvn/wrapper/maven-wrapper.properties
+    **/.mvn/extensions.xml
+    .github/workflows/ci.yml
+
 jobs:
   release-controls:
     name: verify / release-controls / JDK ${{ matrix.java-version }}
@@ -34,6 +51,8 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
       - name: Test release control and encrypted signing failures
         run: python -m unittest discover -s .github/scripts -p 'test_release_*.py' -v
       - name: Compare two clean unsigned release builds
@@ -75,12 +94,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up JDK 25
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           problem-matcher: true
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -90,6 +111,45 @@ jobs:
 
       - name: Build
         run: ./mvnw -B -ntp -P!quality-gates-all -DskipTests install
+
+      # This job is the only one that saves the shared Linux Maven cache. The other Linux jobs restore
+      # it, and the downstream jobs also get this repository as the maven-repository artifact. So it
+      # also resolves what they use beyond this build: the crap-java and cognitive-java gates, the
+      # release and static-analysis profiles, the Spring Boot 4.0 and 4.1 lines, which the Boot smoke
+      # test also reads as its tail repository, and the JUnit Platform test providers. Naming
+      # quality-gates-all keeps it active next to the other profiles. On a key hit it is skipped: this
+      # workflow is part of the key, so the restored entry already holds everything it resolves.
+      - name: Prime Maven cache
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: |
+          evaluate() {
+            ./mvnw -B -ntp -N -P!quality-gates-all org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate \
+              "-Dexpression=$1" -q -DforceStdout | tail -n 1
+          }
+          dependency_plugin_version="$(evaluate maven.dependency.plugin.version)"
+          junit_version="$(evaluate junit.version)"
+          surefire_version="$(evaluate maven.surefire.plugin.version)"
+          errorprone_version="$(evaluate errorprone.version)"
+          nullaway_version="$(evaluate nullaway.version)"
+          for version_variable in dependency_plugin_version junit_version surefire_version errorprone_version nullaway_version; do
+            resolved_version="${!version_variable}"
+            if [[ -z "${resolved_version}" || "${resolved_version}" == null* || "${resolved_version}" == *[[:space:]]* ]]; then
+              echo "::error::Maven property evaluation returned an invalid ${version_variable}: '${resolved_version}'" >&2
+              exit 1
+            fi
+          done
+          dependency_plugin="org.apache.maven.plugins:maven-dependency-plugin:${dependency_plugin_version}"
+          ./mvnw -B -ntp -Pquality-gates-all,quality-gate-static-analysis,release -DskipTests \
+            -DincludePluginDependencies=true "${dependency_plugin}:go-offline"
+          for boot_line in 4.0 4.1; do
+            ./mvnw -B -ntp -P!quality-gates-all "-Dspring.boot.smoke.line=${boot_line}" -pl contract-spring-boot-starter \
+              -DincludePluginDependencies=true "${dependency_plugin}:go-offline"
+          done
+          ./mvnw -B -ntp -N -P!quality-gates-all "${dependency_plugin}:get" -Dartifact="org.junit.platform:junit-platform-launcher:${junit_version}"
+          ./mvnw -B -ntp -N -P!quality-gates-all "${dependency_plugin}:get" -Dartifact="org.apache.maven.surefire:surefire-junit-platform:${surefire_version}"
+          # go-offline skips annotationProcessorPaths, so fetch the static-analysis processors directly.
+          ./mvnw -B -ntp -N -P!quality-gates-all "${dependency_plugin}:get" -Dartifact="com.google.errorprone:error_prone_core:${errorprone_version}"
+          ./mvnw -B -ntp -N -P!quality-gates-all "${dependency_plugin}:get" -Dartifact="com.uber.nullaway:nullaway:${nullaway_version}"
 
       - name: Upload Maven repository
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -126,6 +186,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -187,6 +249,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -227,12 +291,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up JDK ${{ matrix.java-version }}
+        id: setup-java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           problem-matcher: true
           distribution: temurin
           java-version: ${{ matrix.java-version }}
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          # The key holds the OS. The build job owns the shared Linux key, so the Linux legs only
+          # restore it. It cannot save the Windows key, so the Windows Boot 4.2 leg does, after
+          # priming the other two lines below; the other Windows legs only restore it.
+          cache-read-only: ${{ matrix.os != 'windows-latest' || matrix.boot-line != '4.2' }}
 
       - name: Set Maven wrapper permissions
         if: runner.os != 'Windows'
@@ -246,6 +316,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\mvnw.cmd -B -ntp -P!quality-gates-all "-Dspring.boot.smoke.line=${{ matrix.boot-line }}" spotless:check verify
+
+      # Only runs when the Windows writer missed its key, because only then is the cache saved.
+      # go-offline skips reactor projects, so contract-core needs no install here.
+      - name: Prime Windows Maven cache for Spring Boot 4.0 and 4.1
+        if: runner.os == 'Windows' && matrix.boot-line == '4.2' && steps.setup-java.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $dependencyPluginVersion = .\mvnw.cmd -B -ntp -N -P!quality-gates-all "org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate" "-Dexpression=maven.dependency.plugin.version" -q -DforceStdout | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0 -or $dependencyPluginVersion -notmatch '^[0-9][0-9A-Za-z.-]*$') {
+            Write-Error "Maven property evaluation returned an invalid maven.dependency.plugin.version: '$dependencyPluginVersion'"
+            exit 1
+          }
+          foreach ($bootLine in '4.0', '4.1') {
+            .\mvnw.cmd -B -ntp -P!quality-gates-all "-Dspring.boot.smoke.line=$bootLine" -pl contract-spring-boot-starter -am -DincludePluginDependencies=true "org.apache.maven.plugins:maven-dependency-plugin:${dependencyPluginVersion}:go-offline"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
   static-analysis:
     name: Static Analysis / JDK ${{ matrix.java-version }}
@@ -266,6 +352,8 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -283,21 +371,42 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        id: setup-java
         with:
           problem-matcher: true
           distribution: temurin
           java-version: ${{ matrix.java-version }}
           cache: maven
-          # A cache key of its own: Maven 3.10 records downloads under a key of repository ID plus
-          # URL hash, which Maven 3.9 does not accept. With the cache the Maven Wrapper jobs fill,
-          # Maven 3.9.16 would verify every cached artifact against Maven Central again.
+          # A cache key of its own, which this job saves: Maven 3.10 records downloads under a key
+          # of repository ID plus URL hash, which Maven 3.9 does not accept. With the cache the
+          # Maven Wrapper jobs fill, Maven 3.9.16 would verify every cached artifact against Maven
+          # Central again. This workflow is part of the key because it defines the priming below.
           cache-dependency-path: |
             **/pom.xml
             .github/actions/setup-maven/action.yml
+            **/.mvn/extensions.xml
+            .github/workflows/ci.yml
       - name: Install checksum-verified Maven 3.9.16
         uses: ./.github/actions/setup-maven
         with:
           version: "3.9.16"
+      # Only runs when this job missed its key, because only then is the cache saved. The Spring Boot
+      # smoke test's child builds download into a temporary repository and read this one only as a
+      # tail, so what they need must be cached here: the 4.0 and 4.1 lines and the
+      # maven-install-plugin they invoke. go-offline skips reactor projects, so -am needs no install.
+      - name: Prime Maven 3.9 cache for Spring Boot 4.0 and 4.1
+        if: steps.setup-java.outputs.cache-hit != 'true'
+        run: |
+          dependency_plugin_version="$(mvn -B -ntp -N -P!quality-gates-all org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate \
+            -Dexpression=maven.dependency.plugin.version -q -DforceStdout | tail -n 1)"
+          if [[ -z "${dependency_plugin_version}" || "${dependency_plugin_version}" == null* || "${dependency_plugin_version}" == *[[:space:]]* ]]; then
+            echo "::error::Maven property evaluation returned an invalid maven.dependency.plugin.version: '${dependency_plugin_version}'" >&2
+            exit 1
+          fi
+          for boot_line in 4.0 4.1; do
+            mvn -B -ntp -P!quality-gates-all "-Dspring.boot.smoke.line=${boot_line}" -pl contract-spring-boot-starter -am \
+              -DincludePluginDependencies=true "org.apache.maven.plugins:maven-dependency-plugin:${dependency_plugin_version}:go-offline"
+          done
       - name: Verify with the minimum Maven version
         run: mvn -B -ntp spotless:check verify
 
@@ -319,6 +428,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -362,6 +473,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -405,6 +518,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
@@ -448,6 +563,8 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_DEPENDENCY_PATH }}
+          cache-read-only: true
 
       - name: Set Maven wrapper permissions
         run: chmod +x mvnw
