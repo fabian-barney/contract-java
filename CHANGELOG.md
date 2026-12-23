@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## 3.0.1 - 2026-12-23
+
+### Changed
+
+- Update the default Spring Boot dependencies in the published
+  `contract-spring-boot-starter` POM from 4.2.0 to 4.2.1. The starter
+  continues to support Spring Boot 4.0.x, 4.1.x and 4.2.x.
+- Test the starter against Spring Boot 4.0.11, 4.1.4 and 4.2.1 on Linux and
+  Windows. The public Java API and JDK 25 requirement are unchanged.
+
 ## 3.0.0 - 2026-11-27
 
 ### Breaking changes
@@ -286,6 +296,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   generated-code bridge behavior, internal packages, and pre-`1.0.0`
   compatibility expectations.
 
+[3.0.1]: https://github.com/fabian-barney/contract-java/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/fabian-barney/contract-java/compare/v2.1.1...v3.0.0
 [2.1.1]: https://github.com/fabian-barney/contract-java/compare/v2.0.0...v2.1.1
 [2.0.0]: https://github.com/fabian-barney/contract-java/compare/v1.0.1...v2.0.0
@@ -305,4 +316,4 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 [0.1.3]: https://github.com/fabian-barney/contract-java/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/fabian-barney/contract-java/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/fabian-barney/contract-java/compare/v0.1.0...v0.1.1
-[Unreleased]: https://github.com/fabian-barney/contract-java/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/fabian-barney/contract-java/compare/v3.0.1...HEAD
